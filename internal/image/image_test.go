@@ -551,16 +551,16 @@ func TestGenerate_ClaudeWithPythonSharesPathExport(t *testing.T) {
 }
 
 // TestGenerate_OpencodeInstall pins the --opencode layer: it runs as
-// USER user, installs via the native installer, and appends the
-// installer's $HOME/.opencode/bin to the login profile's PATH (the
-// installer only edits interactive rc files, which login shells skip).
+// USER user, installs opencode 2 via its native installer (with
+// --no-modify-path so it leaves rc files alone), and appends the
+// installer's $HOME/.opencode/bin to the login profile's PATH.
 func TestGenerate_OpencodeInstall(t *testing.T) {
 	t.Parallel()
 	out := generateOpts(t, image.Options{OS: "debian_13", Opencode: true})
 	wants := []string{
 		"USER user",
-		"# Install opencode.",
-		"curl -fsSL https://opencode.ai/install | bash",
+		"# Install opencode 2.",
+		"curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path",
 		`echo 'export PATH="$HOME/.opencode/bin:$PATH"' >> /home/user/.profile`,
 		"USER root",
 	}
@@ -595,7 +595,7 @@ func TestGenerate_OpencodeInstallUsesHTTPSProxy(t *testing.T) {
 	})
 	want := "RUN export HTTPS_PROXY='http://proxy.corp:3128' " +
 		"HTTP_PROXY='http://proxy.corp:3128' NO_PROXY='localhost,127.0.0.1' && " +
-		"curl -fsSL https://opencode.ai/install | bash"
+		"curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path"
 	if !strings.Contains(out, want) {
 		t.Fatalf("opencode install should export HTTPS_PROXY inline:\nwant: %q\nout:\n%s", want, out)
 	}

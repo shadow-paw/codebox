@@ -87,9 +87,9 @@ type CreateRequest struct {
 	// Ignored unless Codex is also set. The file is never baked into the
 	// image.
 	CodexCredentials bool
-	// Opencode installs the opencode CLI. When set, App.Create also
-	// pushes the operator's ~/.config/opencode/opencode.json into the
-	// instance after it starts, if that file exists.
+	// Opencode installs opencode 2. When set, App.Create also pushes the
+	// operator's ~/.config/opencode/opencode.json and/or opencode.jsonc
+	// into the instance after it starts, for whichever of them exist.
 	Opencode bool
 	// OpencodeCredentials, when true, rsyncs the operator's
 	// ~/.local/share/opencode/auth.json into the instance after the
@@ -380,12 +380,14 @@ func (a *App) pushCodexCredentials(
 		"Pushing Codex credentials", src, dst)
 }
 
-// pushOpencodeConfig transfers the operator's
-// ~/.config/opencode/opencode.json into the freshly-started container so
-// the opencode CLI inside the sandbox picks up the operator's existing
-// settings. Unlike Claude credentials this is best-effort: the config is
-// optional, so a missing source file is silently skipped rather than
-// failing the create. The file is never baked into the image.
+// pushOpencodeConfig transfers the operator's opencode config —
+// ~/.config/opencode/opencode.json and/or opencode.jsonc, whichever
+// exist — into the freshly-started container so the opencode CLI inside
+// the sandbox picks up the operator's existing settings. opencode accepts
+// either name, so each file is pushed under its own name. Unlike Claude
+// credentials this is best-effort: the config is optional, so a missing
+// source file is silently skipped rather than failing the create. The
+// files are never baked into the image.
 func (a *App) pushOpencodeConfig(
 	ctx context.Context,
 	w io.Writer,
@@ -393,13 +395,18 @@ func (a *App) pushOpencodeConfig(
 	eng *container.Engine,
 	req CreateRequest,
 ) error {
-	src := opencodeConfigPath(a.home)
-	if _, err := os.Stat(src); err != nil {
-		return nil
+	for _, name := range []string{"opencode.json", "opencode.jsonc"} {
+		src := filepath.Join(opencodeConfigDir(a.home), name)
+		if _, err := os.Stat(src); err != nil {
+			continue
+		}
+		dst := fmt.Sprintf("/home/%s/.config/opencode/%s", instanceUser, name)
+		if err := a.pushFile(ctx, w, rnr, eng, req,
+			"Pushing opencode config", src, dst); err != nil {
+			return err
+		}
 	}
-	dst := fmt.Sprintf("/home/%s/.config/opencode/opencode.json", instanceUser)
-	return a.pushFile(ctx, w, rnr, eng, req,
-		"Pushing opencode config", src, dst)
+	return nil
 }
 
 // pushOpencodeCredentials transfers the operator's
@@ -491,10 +498,11 @@ func (a *App) runRsyncWithRetry(ctx context.Context, w io.Writer, label, rsyncCm
 	return nil
 }
 
-// opencodeConfigPath returns the operator-side path to the opencode
-// config file that --opencode pushes into the instance when present.
-func opencodeConfigPath(home string) string {
-	return filepath.Join(home, ".config", "opencode", "opencode.json")
+// opencodeConfigDir returns the operator-side opencode config directory
+// whose opencode.json / opencode.jsonc --opencode pushes into the
+// instance when present.
+func opencodeConfigDir(home string) string {
+	return filepath.Join(home, ".config", "opencode")
 }
 
 // opencodeAuthPath returns the operator-side path to the opencode

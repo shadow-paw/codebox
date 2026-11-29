@@ -370,11 +370,12 @@ func renderCodex(b *strings.Builder, httpsProxy string) {
 	)
 }
 
-// renderOpencode installs the opencode CLI via its native installer.
-// The installer drops the `opencode` binary into $HOME/.opencode/bin and
-// only edits interactive rc files (.bashrc/.zshrc), which login shells do
-// not source, so the layer appends an explicit PATH export to the
-// per-family login profile — the same one the other agent/toolchain
+// renderOpencode installs opencode 2 via its native installer
+// (opencode.ai/v2/install; the unversioned opencode.ai/install only ships
+// opencode 1). The installer drops the `opencode` binary into
+// $HOME/.opencode/bin. It is run with --no-modify-path so it leaves the
+// shell rc files alone; instead the layer appends an explicit PATH export
+// to the per-family login profile — the same one the other agent/toolchain
 // layers write to — so `$SHELL -lc opencode` (the tmux right-pane
 // command) finds the binary.
 //
@@ -386,12 +387,12 @@ func renderCodex(b *strings.Builder, httpsProxy string) {
 // opencode's telemetry and data collection stay off in interactive
 // shells, matching the opt-out the Claude and .NET layers apply.
 //
-// The operator's opencode.json is *not* baked into the image — it is
+// The operator's opencode.json / opencode.jsonc is *not* baked into the image — it is
 // pushed in afterwards by App.Create when it exists on the host.
 func renderOpencode(b *strings.Builder, profile, httpsProxy string) {
-	b.WriteString("# Install opencode.\n")
+	b.WriteString("# Install opencode 2.\n")
 	fmt.Fprintf(b,
-		"RUN %scurl -fsSL https://opencode.ai/install | bash\n",
+		"RUN %scurl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path\n",
 		proxyEnvPrefix(httpsProxy),
 	)
 	fmt.Fprintf(b, "RUN echo 'export PATH=\"$HOME/.opencode/bin:$PATH\"' >> %s && \\\n", profile)

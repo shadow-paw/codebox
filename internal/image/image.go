@@ -49,10 +49,10 @@ type Options struct {
 	// *not* baked into the image — it is pushed in afterwards by
 	// App.Create when present on the host.
 	Codex bool
-	// Opencode installs the opencode CLI via its native installer. The
+	// Opencode installs opencode 2 via its native installer. The
 	// installer drops the binary under $HOME/.opencode/bin; the layer
 	// appends that directory to the login profile's PATH. The operator's
-	// opencode.json is *not* baked into the image — it is pushed in
+	// opencode.json / opencode.jsonc is *not* baked into the image — it is pushed in
 	// afterwards by App.Create when present on the host.
 	Opencode bool
 

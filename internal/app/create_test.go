@@ -835,7 +835,7 @@ func TestCreate_ClaudeFlagDoesNotImplyCredentialsRsync(t *testing.T) {
 // opencode installer in the generated Dockerfile.
 func TestCreate_OpencodeLabelsContainerAndEmbedsInstaller(t *testing.T) {
 	t.Parallel()
-	home := t.TempDir() // no ~/.config/opencode/opencode.json — push is skipped
+	home := t.TempDir() // no ~/.config/opencode/opencode.json(c) — push is skipped
 	a, fr := newAppWithHome(t, home, &stubKeys{key: "k"},
 		reply{stdout: "other\n"},
 		reply{},
@@ -856,60 +856,80 @@ func TestCreate_OpencodeLabelsContainerAndEmbedsInstaller(t *testing.T) {
 	if !strings.Contains(fr.calls[2].cmd, "--label opencode=true") {
 		t.Errorf("run cmd should carry the opencode=true label, got %q", fr.calls[2].cmd)
 	}
-	if !strings.Contains(fr.calls[1].stdin, "https://opencode.ai/install") {
+	if !strings.Contains(fr.calls[1].stdin, "https://opencode.ai/v2/install") {
 		t.Errorf("--opencode should embed the opencode installer in the Dockerfile:\n%s",
 			fr.calls[1].stdin)
 	}
 }
 
 // TestCreate_OpencodePushesConfigWhenPresent pins the post-run config
-// copy: when ~/.config/opencode/opencode.json exists on the operator's
-// machine, Create rsyncs it into /home/user/.config/opencode/ inside the
-// instance (the same --mkpath/--chmod single-file push as credentials).
+// copy: whichever of ~/.config/opencode/opencode.json and opencode.jsonc
+// exist on the operator's machine, Create rsyncs each into
+// /home/user/.config/opencode/ under its own name (the same
+// --mkpath/--chmod single-file push as credentials).
 func TestCreate_OpencodePushesConfigWhenPresent(t *testing.T) {
 	t.Parallel()
-	home := t.TempDir()
-	mustWriteFile(t, filepath.Join(home, ".config", "opencode", "opencode.json"), `{"theme":"x"}`)
+	cases := []struct {
+		name  string
+		files []string
+	}{
+		{"json", []string{"opencode.json"}},
+		{"jsonc", []string{"opencode.jsonc"}},
+		{"both", []string{"opencode.json", "opencode.jsonc"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			home := t.TempDir()
+			replies := []reply{
+				{stdout: "other\n"},  // ps -a
+				{},                   // build
+				{stdout: "abc123\n"}, // run
+				{stdout: "demo\n"},   // ps — running check
+			}
+			for _, f := range tc.files {
+				mustWriteFile(t, filepath.Join(home, ".config", "opencode", f), `{"theme":"x"}`)
+				replies = append(replies,
+					reply{stdout: "0.0.0.0:33000\n"}, // port lookup
+					reply{},                          // rsync
+				)
+			}
 
-	a, fr := newAppWithHome(t, home, &stubKeys{key: "k"},
-		reply{stdout: "other\n"},         // ps -a
-		reply{},                          // build
-		reply{stdout: "abc123\n"},        // run
-		reply{stdout: "demo\n"},          // ps — running check
-		reply{stdout: "0.0.0.0:33000\n"}, // port lookup
-		reply{},                          // rsync
-	)
+			a, fr := newAppWithHome(t, home, &stubKeys{key: "k"}, replies...)
 
-	var out bytes.Buffer
-	err := a.Create(context.Background(), &out, app.CreateRequest{
-		Instance: "demo", Orchestrator: "podman", OS: "debian_13",
-		Opencode: true,
-	})
-	if err != nil {
-		t.Fatalf("Create: %v\nout:\n%s", err, out.String())
-	}
-	if got := len(fr.calls); got != 6 {
-		t.Fatalf("expected 6 runner calls (ps -a, build, run, ps, port, rsync), got %d:\n%+v",
-			got, fr.calls)
-	}
-	rsync := fr.calls[5].cmd
-	for _, want := range []string{
-		"rsync ",
-		"--mkpath",
-		"--chmod=F0600",
-		"-p 33000",
-		filepath.Join(home, ".config", "opencode", "opencode.json"),
-		"user@localhost:/home/user/.config/opencode/opencode.json",
-	} {
-		if !strings.Contains(rsync, want) {
-			t.Errorf("rsync command missing %q:\n%s", want, rsync)
-		}
-	}
-	if fr.calls[5].host != "" {
-		t.Errorf("rsync should run on the local host (host=\"\"), got %q", fr.calls[5].host)
-	}
-	if !strings.Contains(out.String(), "Pushing opencode config") {
-		t.Errorf("expected a status line about pushing opencode config:\n%s", out.String())
+			var out bytes.Buffer
+			err := a.Create(context.Background(), &out, app.CreateRequest{
+				Instance: "demo", Orchestrator: "podman", OS: "debian_13",
+				Opencode: true,
+			})
+			if err != nil {
+				t.Fatalf("Create: %v\nout:\n%s", err, out.String())
+			}
+			if got, want := len(fr.calls), len(replies); got != want {
+				t.Fatalf("expected %d runner calls, got %d:\n%+v", want, got, fr.calls)
+			}
+			for i, f := range tc.files {
+				call := fr.calls[5+2*i]
+				for _, want := range []string{
+					"rsync ",
+					"--mkpath",
+					"--chmod=F0600",
+					"-p 33000",
+					filepath.Join(home, ".config", "opencode", f),
+					"user@localhost:/home/user/.config/opencode/" + f,
+				} {
+					if !strings.Contains(call.cmd, want) {
+						t.Errorf("rsync command missing %q:\n%s", want, call.cmd)
+					}
+				}
+				if call.host != "" {
+					t.Errorf("rsync should run on the local host (host=\"\"), got %q", call.host)
+				}
+			}
+			if !strings.Contains(out.String(), "Pushing opencode config") {
+				t.Errorf("expected a status line about pushing opencode config:\n%s", out.String())
+			}
+		})
 	}
 }
 
@@ -918,7 +938,7 @@ func TestCreate_OpencodePushesConfigWhenPresent(t *testing.T) {
 // skipped — no port lookup, no rsync — rather than failing the create.
 func TestCreate_OpencodeSkipsConfigWhenAbsent(t *testing.T) {
 	t.Parallel()
-	home := t.TempDir() // intentionally no ~/.config/opencode/opencode.json
+	home := t.TempDir() // intentionally no ~/.config/opencode/opencode.json(c)
 	a, fr := newAppWithHome(t, home, &stubKeys{key: "k"},
 		reply{stdout: "other\n"},
 		reply{},
